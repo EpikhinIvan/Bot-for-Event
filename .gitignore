@@ -1,0 +1,49 @@
+# Byte-compiled / optimized / compiled files
+__pycache__/
+*.pyc
+*.pyd
+*.pyo
+*.egg-info/
+.Python
+build/
+dist/
+
+# Virtual environment
+venv/
+env/
+.venv/
+
+# Database
+*.sqlite3
+
+# Media and static files (if served locally)
+media/
+static/
+
+# IDE-specific files
+.idea/
+.vscode/
+*.swp
+*.bak
+*~
+
+# Operating System files
+.DS_Store
+Thumbs.db
+
+# Django-specific files
+# Do not ignore migration files, they are essential for schema evolution.
+# However, you might ignore specific migration files if they are purely local development artifacts.
+# For example, if you have a local development database and generate migrations specific to it.
+# migrations/0001_initial.py # Example of ignoring a specific migration file (use with caution)
+
+# Environment variables
+.env
+.flaskenv
+
+# Log files
+*.log
+
+# Test coverage
+.coverage
+htmlcov/
