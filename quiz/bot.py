@@ -17,11 +17,23 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dailyquiz.settings')
 django.setup()
 
 from django.conf import settings
-from quiz.models import Question, AnswerOption, TelegramUser, UserAnswer
+from quiz.models import (
+    Question, AnswerOption, TelegramUser, UserAnswer,
+    DailyResultMessage, DailyFinalMessage
+)
 
 TZ = pytz.timezone(getattr(settings, 'TIME_ZONE', 'Asia/Almaty'))
 bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
 dp = Dispatcher()
+
+import random
+
+def random_intro():
+    intros = [
+        "💭 Вопрос для тебя:",
+        "🎯 Следующий вопрос:"
+    ]
+    return random.choice(intros)
 
 
 def today_local():
@@ -45,6 +57,48 @@ def get_or_create_user(message: Message) -> TelegramUser:
     return tg_user
 
 
+@sync_to_async
+def get_answered_count(user: TelegramUser, d: date) -> int:
+    return UserAnswer.objects.filter(user=user, question__date=d).count()
+
+
+@sync_to_async
+def get_first_unanswered_question(user: TelegramUser, d: date):
+    answered_ids = list(UserAnswer.objects.filter(user=user, question__date=d)
+                        .values_list('question_id', flat=True))
+    return Question.objects.filter(date=d).exclude(id__in=answered_ids).order_by('id').first()
+
+
+@sync_to_async
+def count_correct_answers(user: TelegramUser, d: date) -> int:
+    return UserAnswer.objects.filter(
+        user=user,
+        question__date=d,
+        option__is_correct=True
+    ).count()
+
+
+@sync_to_async
+def get_result_message(correct_count: int) -> str:
+    msg = DailyResultMessage.objects.filter(correct_count=correct_count).first()
+    if msg:
+        return msg.text
+    # запасной вариант, если нет записей
+    default = {
+        0: "😐 Сегодня не твой день. Не расстраивайся, завтра будет лучше!",
+        1: "🙂 Один правильный ответ — уже результат!",
+        2: "😄 Отлично! Два из трёх — почти идеально!",
+        3: "🤩 Вау! Все ответы верные! Ты сегодня в ударе!"
+    }
+    return default.get(correct_count, "Спасибо за участие!")
+
+
+@sync_to_async
+def get_final_message_for_day(d: date) -> str:
+    msg = DailyFinalMessage.objects.filter(date=d).first()
+    return msg.text if msg else ""
+
+
 async def build_options_kb(q: Question) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     options = await get_options_for_question(q)
@@ -54,17 +108,53 @@ async def build_options_kb(q: Question) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
+async def send_next_question(user: TelegramUser, chat_id: int, d: date):
+    """Отправляет следующий вопрос или итог"""
+    count = await get_answered_count(user, d)
+    total_q = await sync_to_async(Question.objects.filter(date=d).count)()
+
+    # если все вопросы пройдены
+    if count >= total_q or count >= 3:
+        correct = await count_correct_answers(user, d)
+        result_text = await get_result_message(correct)
+        final_msg = await get_final_message_for_day(d)
+
+        text = result_text
+        if final_msg:
+            text += f"\n\n{final_msg}"
+
+        await bot.send_message(chat_id, text)
+        return
+
+    # иначе — следующий вопрос
+    next_q = await get_first_unanswered_question(user, d)
+    if not next_q:
+        await bot.send_message(
+            chat_id,
+            "✅ Всё! На сегодня вопросов больше нет 🧠\n"
+            "Ты отлично справился 👏\n"
+            "Завтра будет новый день и новые истории 😉"
+        )
+        return
+
+    await bot.send_message(
+        chat_id,
+        f"{random_intro()}\n\n{next_q.text}",
+        reply_markup=await build_options_kb(next_q)
+    )
+
+
 @dp.message(Command('start'))
 async def cmd_start(message: Message):
     if not settings.TELEGRAM_BOT_TOKEN:
         await message.answer('Ошибка: токен бота не задан в настройках.')
         return
-    tg_user = await get_or_create_user(message)
+    await get_or_create_user(message)
     await message.answer(
-        'Привет! Это ежедневный опрос.\n'
-        'Команды:\n'
-        '/today — вопросы на сегодня\n'
-        '/question YYYY-MM-DD — вопросы за прошлую дату (будущее запрещено)'
+        "Привет, Расул!\n"
+        "До твоего дня рождения осталось совсем немного \n"
+        "Каждый день я буду присылать тебе вопросы - немного весёлые, немного личные \n"
+        "Хочешь начать? Нажимай /today 🚀"
     )
 
 
@@ -72,46 +162,15 @@ async def cmd_start(message: Message):
 async def cmd_today(message: Message):
     tg_user = await get_or_create_user(message)
     d = today_local()
-    questions = await sync_to_async(lambda: list(Question.objects.filter(date=d).order_by('id')))()
-    if not questions:
-        await message.answer('На сегодня вопросы не запланированы.')
+    questions_exist = await sync_to_async(Question.objects.filter(date=d).exists)()
+    if not questions_exist:
+        await message.answer(
+            "🕓 Сегодня я отдыхаю - вопросов пока нет 😌\n"
+            "Загляни завтра, у меня уже будет новая порция весёлых задачек 🎈(возможно)"
+        )
         return
 
-    unanswered = False
-    for q in questions:
-        if not await sync_to_async(UserAnswer.objects.filter(user=tg_user, question=q).exists)():
-            unanswered = True
-            await message.answer(f"Вопрос ({q.date}):\n{q.text}", reply_markup=await build_options_kb(q))
-
-    if not unanswered:
-        await message.answer('Вы уже ответили на все сегодняшние вопросы. Спасибо!')
-
-
-@dp.message(Command('question'))
-async def cmd_question(message: Message):
-    tg_user = await get_or_create_user(message)
-    parts = message.text.strip().split()
-    if len(parts) != 2:
-        await message.answer('Использование: /question YYYY-MM-DD')
-        return
-    try:
-        req_date = date.fromisoformat(parts[1])
-    except ValueError:
-        await message.answer('Неверный формат даты. Нужно YYYY-MM-DD.')
-        return
-
-    if req_date > today_local():
-        await message.answer('Нельзя открывать будущие вопросы.')
-        return
-
-    questions = await sync_to_async(lambda: list(Question.objects.filter(date=req_date).order_by('id')))()
-    if not questions:
-        await message.answer('На эту дату вопросы не найдены.')
-        return
-
-    for q in questions:
-        if not await sync_to_async(UserAnswer.objects.filter(user=tg_user, question=q).exists)():
-            await message.answer(f"Вопрос ({q.date}):\n{q.text}", reply_markup=await build_options_kb(q))
+    await send_next_question(tg_user, message.chat.id, d)
 
 
 @dp.callback_query(F.data.startswith("answer:"))
@@ -150,9 +209,12 @@ async def on_answer(callback: CallbackQuery):
     except TelegramBadRequest:
         pass
 
-    msg = getattr(opt, "final_message", None) or "Спасибо!"
-    await callback.message.answer(msg)
+    # Показываем сообщение варианта, только если оно указано
+    if opt.final_message.strip():
+        await callback.message.answer(opt.final_message)
+
     await callback.answer()
+    await send_next_question(tg_user, callback.message.chat.id, q.date)
 
 
 async def main():

@@ -13,10 +13,12 @@ class Question(models.Model):
     def __str__(self):
         return f"{self.date}: {self.text}"
 
+
 class AnswerOption(models.Model):
     question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name='options', verbose_name='Вопрос')
     text = models.CharField('Текст варианта', max_length=255)
-    final_message = models.TextField('Финальное сообщение при выборе', blank=True, default='Спасибо за ответ!')
+    is_correct = models.BooleanField('Правильный ответ', default=False)
+    final_message = models.TextField('Финальное сообщение при выборе', blank=True, default='')
 
     class Meta:
         verbose_name = 'Вариант ответа'
@@ -24,6 +26,7 @@ class AnswerOption(models.Model):
 
     def __str__(self):
         return f"{self.question.date} — {self.text}"
+
 
 class TelegramUser(models.Model):
     chat_id = models.BigIntegerField('Chat ID', unique=True, db_index=True)
@@ -51,3 +54,30 @@ class UserAnswer(models.Model):
 
     def __str__(self):
         return f"{self.user} -> {self.question} = {self.option}"
+
+class DailyResultMessage(models.Model):
+    correct_count = models.PositiveSmallIntegerField(
+        'Количество правильных ответов',
+        choices=[(0, '0'), (1, '1'), (2, '2'), (3, '3')],
+        unique=True
+    )
+    text = models.TextField('Текст сообщения')
+
+    class Meta:
+        verbose_name = 'Сообщение по результатам дня'
+        verbose_name_plural = 'Сообщения по результатам дня'
+
+    def __str__(self):
+        return f"{self.correct_count} правильных"
+
+
+class DailyFinalMessage(models.Model):
+    date = models.DateField('Дата дня', unique=True)
+    text = models.TextField('Финальное сообщение дня', help_text='Показывается после последнего ответа этого дня')
+
+    class Meta:
+        verbose_name = 'Финальное сообщение дня'
+        verbose_name_plural = 'Финальные сообщения дней'
+
+    def __str__(self):
+        return f"{self.date}: {self.text[:50]}..."

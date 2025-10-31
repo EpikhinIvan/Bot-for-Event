@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Question, AnswerOption, TelegramUser, UserAnswer
+from .models import Question, AnswerOption, TelegramUser, UserAnswer, DailyResultMessage, DailyFinalMessage
 
 class AnswerOptionInline(admin.TabularInline):
     model = AnswerOption
@@ -22,3 +22,6 @@ class UserAnswerAdmin(admin.ModelAdmin):
     list_display = ('user', 'question', 'option', 'created_at')
     list_filter = ('question__date',)
     search_fields = ('user__username', 'question__text', 'option__text')
+
+admin.site.register(DailyResultMessage)
+admin.site.register(DailyFinalMessage)
